@@ -1,0 +1,6 @@
+{
+  "name": "أطلس الخريطة الصماء",
+  "description": "منصة تعليمية تفاعلية للتدريب والاستذكار على الخرائط الجغرافية مع خاصية إظهار وإخفاء أسماء الدول.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
