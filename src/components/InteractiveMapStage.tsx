@@ -91,6 +91,24 @@ export function InteractiveMapStage({
     moved: false,
   });
 
+  const pinchStateRef = useRef<{
+    active: boolean;
+    startDist: number;
+    startZoom: number;
+    startPanX: number;
+    startPanY: number;
+    startMidSvgX: number;
+    startMidSvgY: number;
+  }>({
+    active: false,
+    startDist: 0,
+    startZoom: 1,
+    startPanX: 0,
+    startPanY: 0,
+    startMidSvgX: SVG_WIDTH / 2,
+    startMidSvgY: SVG_HEIGHT / 2,
+  });
+
   // Reset zoom/pan when map changes
   const prevMapIdRef = useRef(mapConfig.id);
   useEffect(() => {
@@ -425,10 +443,20 @@ export function InteractiveMapStage({
     setPan({ x: 0, y: 0 });
   };
 
-  // Native non-passive wheel listener so scrolling zooms smoothly without moving the page
+  // Native non-passive wheel & two-finger pinch listeners for smooth desktop and touch zooming
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl) return;
+
+    const getTouchMetrics = (t1: Touch, t2: Touch) => {
+      const rect = svgEl.getBoundingClientRect();
+      const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+      const midClientX = (t1.clientX + t2.clientX) / 2;
+      const midClientY = (t1.clientY + t2.clientY) / 2;
+      const midSvgX = ((midClientX - rect.left) / (rect.width || 1)) * SVG_WIDTH;
+      const midSvgY = ((midClientY - rect.top) / (rect.height || 1)) * SVG_HEIGHT;
+      return { dist, midSvgX, midSvgY };
+    };
 
     const onNativeWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -439,25 +467,100 @@ export function InteractiveMapStage({
       applyZoom(zoomRef.current * factor, focalX, focalY);
     };
 
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        dragStateRef.current.active = false;
+        dragStateRef.current.pointerId = null;
+        dragStateRef.current.moved = true;
+
+        const { dist, midSvgX, midSvgY } = getTouchMetrics(e.touches[0], e.touches[1]);
+        pinchStateRef.current = {
+          active: true,
+          startDist: Math.max(dist, 1),
+          startZoom: zoomRef.current,
+          startPanX: panRef.current.x,
+          startPanY: panRef.current.y,
+          startMidSvgX: midSvgX,
+          startMidSvgY: midSvgY,
+        };
+        setIsDragging(true);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStateRef.current.active) {
+        e.preventDefault();
+        const { dist, midSvgX, midSvgY } = getTouchMetrics(e.touches[0], e.touches[1]);
+        const ps = pinchStateRef.current;
+        const nextZoom = Math.min(
+          6,
+          Math.max(1, Number((ps.startZoom * (dist / ps.startDist)).toFixed(2)))
+        );
+
+        if (nextZoom <= 1) {
+          setZoom(1);
+          setPan({ x: 0, y: 0 });
+          return;
+        }
+
+        const mapX = (ps.startMidSvgX - ps.startPanX) / ps.startZoom;
+        const mapY = (ps.startMidSvgY - ps.startPanY) / ps.startZoom;
+        const nextPanX = midSvgX - mapX * nextZoom;
+        const nextPanY = midSvgY - mapY * nextZoom;
+        setZoom(nextZoom);
+        setPan(clampPan(nextPanX, nextPanY, nextZoom));
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (pinchStateRef.current.active && e.touches.length < 2) {
+        pinchStateRef.current.active = false;
+        setIsDragging(false);
+        if (e.touches.length === 0) {
+          setTimeout(() => {
+            dragStateRef.current.moved = false;
+          }, 0);
+        }
+      }
+    };
+
     svgEl.addEventListener('wheel', onNativeWheel, { passive: false });
-    return () => svgEl.removeEventListener('wheel', onNativeWheel);
-  }, [applyZoom]);
+    svgEl.addEventListener('touchstart', onTouchStart, { passive: false });
+    svgEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    svgEl.addEventListener('touchend', onTouchEnd);
+    svgEl.addEventListener('touchcancel', onTouchEnd);
+
+    return () => {
+      svgEl.removeEventListener('wheel', onNativeWheel);
+      svgEl.removeEventListener('touchstart', onTouchStart);
+      svgEl.removeEventListener('touchmove', onTouchMove);
+      svgEl.removeEventListener('touchend', onTouchEnd);
+      svgEl.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [applyZoom, clampPan]);
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || zoom <= 1) return;
+    if (e.button !== 0 || zoomRef.current <= 1 || pinchStateRef.current.active) return;
     dragStateRef.current = {
       active: true,
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      origPanX: pan.x,
-      origPanY: pan.y,
+      origPanX: panRef.current.x,
+      origPanY: panRef.current.y,
       moved: false,
     };
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragStateRef.current.active) return;
+    if (
+      !dragStateRef.current.active ||
+      pinchStateRef.current.active ||
+      dragStateRef.current.pointerId !== e.pointerId
+    ) {
+      return;
+    }
     const dx = e.clientX - dragStateRef.current.startX;
     const dy = e.clientY - dragStateRef.current.startY;
     if (!dragStateRef.current.moved && Math.hypot(dx, dy) > 5) {
@@ -477,13 +580,19 @@ export function InteractiveMapStage({
         clampPan(
           dragStateRef.current.origPanX + dx * scaleX,
           dragStateRef.current.origPanY + dy * scaleY,
-          zoom
+          zoomRef.current
         )
       );
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (
+      dragStateRef.current.pointerId !== null &&
+      dragStateRef.current.pointerId !== e.pointerId
+    ) {
+      return;
+    }
     if (dragStateRef.current.moved && dragStateRef.current.pointerId !== null) {
       try {
         if (e.currentTarget.hasPointerCapture(dragStateRef.current.pointerId)) {
@@ -495,10 +604,12 @@ export function InteractiveMapStage({
     }
     dragStateRef.current.active = false;
     dragStateRef.current.pointerId = null;
-    setTimeout(() => {
-      dragStateRef.current.moved = false;
-      setIsDragging(false);
-    }, 0);
+    if (!pinchStateRef.current.active) {
+      setTimeout(() => {
+        dragStateRef.current.moved = false;
+        setIsDragging(false);
+      }, 0);
+    }
   };
 
   const handleCountryActivate = (canonicalId: string) => {

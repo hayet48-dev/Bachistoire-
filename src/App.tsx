@@ -17,6 +17,7 @@ import {
   UnitSectionsView,
 } from './components/PortalScreens';
 import { Unit1DatesWorkspace } from './components/Unit1DatesWorkspace';
+import { Unit1FiguresWorkspace } from './components/Unit1FiguresWorkspace';
 import {
   MapId,
   SubjectId,
@@ -104,6 +105,12 @@ export default function App() {
       sectionId === 'dates'
     ) {
       setView('unit1-dates');
+    } else if (
+      activeSubject === 'history' &&
+      activeUnitId === 'unit1' &&
+      sectionId === 'figures'
+    ) {
+      setView('unit1-figures');
     } else {
       setView('section-empty');
     }
@@ -419,6 +426,10 @@ export default function App() {
 
         {view === 'unit1-dates' && (
           <Unit1DatesWorkspace onBackToUnit={() => setView('unit')} />
+        )}
+
+        {view === 'unit1-figures' && (
+          <Unit1FiguresWorkspace onBackToUnit={() => setView('unit')} />
         )}
 
         {view === 'section-empty' && activeSubject && (

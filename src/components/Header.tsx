@@ -8,6 +8,7 @@ export type AppView =
   | 'subject'
   | 'unit'
   | 'unit1-dates'
+  | 'unit1-figures'
   | 'section-empty'
   | 'map-list'
   | 'workspace';
